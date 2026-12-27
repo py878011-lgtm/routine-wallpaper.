@@ -1,0 +1,59 @@
+name: Build APK
+on: [push, workflow_dispatch]
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+      - name: Put code in the lib folder
+        run: mkdir -p lib && if [ -f main.dart ]; then cp main.dart lib/main.dart; fi
+      - name: Create Android project
+        run: |
+          flutter create . --platforms=android --org com.anshu --project-name routine_wallpaper
+          mkdir -p assets
+          sed -i 's|<application|<uses-permission android:name="android.permission.SET_WALLPAPER"/>\n    <application|' android/app/src/main/AndroidManifest.xml
+          cat > android/app/src/main/kotlin/com/anshu/routine_wallpaper/MainActivity.kt <<'KOTLIN'
+          package com.anshu.routine_wallpaper
+
+          import android.app.WallpaperManager
+          import android.graphics.BitmapFactory
+          import io.flutter.embedding.android.FlutterActivity
+          import io.flutter.embedding.engine.FlutterEngine
+          import io.flutter.plugin.common.MethodChannel
+
+          class MainActivity : FlutterActivity() {
+              override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
+                  super.configureFlutterEngine(flutterEngine)
+                  MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "routine/wallpaper")
+                      .setMethodCallHandler { call, result ->
+                          if (call.method == "setLock") {
+                              try {
+                                  val bytes = call.arguments as ByteArray
+                                  val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                                  WallpaperManager.getInstance(this)
+                                      .setBitmap(bitmap, null, true, WallpaperManager.FLAG_LOCK)
+                                  result.success(true)
+                              } catch (e: Exception) {
+                                  result.error("wallpaper", e.message, null)
+                              }
+                          } else {
+                              result.notImplemented()
+                          }
+                      }
+              }
+          }
+          KOTLIN
+      - run: flutter pub get
+      - run: flutter build apk --release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: routine-wallpaper-apk
+          path: build/app/outputs/flutter-apk/app-release.apk
